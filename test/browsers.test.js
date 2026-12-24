@@ -12,7 +12,7 @@ const file = join(dir, "config.json");
 process.env.OPENSKYDIVE_CONFIG = file;
 let tick = 0;
 // Write the config with a fresh mtime each time, as a save from the app does.
-const save = (doc) => { writeFileSync(file, JSON.stringify(doc)); const t = new Date(Date.now() + ++tick * 1000); utimesSync(file, t, t); };
+const save = (doc) => { writeFileSync(file, JSON.stringify({ terminalControl: { mode: "strict" }, ...doc })); const t = new Date(Date.now() + ++tick * 1000); utimesSync(file, t, t); };
 
 test("every browser row names a high-risk browser by its display name and its ids", () => {
   for (const b of BROWSERS) {

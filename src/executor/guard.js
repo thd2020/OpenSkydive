@@ -4,8 +4,9 @@
 // (strokes -> drag, clickText -> clickPoint) are checked too. Reads (ax, frame, hash, window, element,
 // typetarget) and reset pass unchecked. createExecutor (native/backend.js) returns executors guarded.
 // A browser is checked against its switch (browsers.js): on by default, refused here once the user turns it off.
-import { allowedBrowser, assertNotHighRisk, highRiskApp } from "./highrisk.js";
+import { allowedBrowser, assertNotHighRisk, highRiskApp, knownHighRisk } from "./highrisk.js";
 import { noteBrowserUse } from "./browsers.js";
+import { assertTerminalTextSafe } from "./terminals.js";
 
 // quit is not input: it asks the app to quit as its Quit menu does (highrisk.js), so it passes.
 export const INPUT_METHODS = ["click", "type", "key", "drag", "strokes", "scroll", "drawFront", "clickPoint", "dragPoints", "clickText"];
@@ -22,13 +23,20 @@ export function guardInputs(x, opts = {}) {
   for (const name of INPUT_METHODS) {
     const fn = x[name];
     if (typeof fn !== "function") continue;
-    x[name] = async function guarded(app, ...rest) { await check(app); return fn.call(this, app, ...rest); };
+    x[name] = async function guarded(app, ...rest) {
+      await check(app);
+      if (name === "type" && knownHighRisk(app)?.kind === "terminal") assertTerminalTextSafe(app, rest[0]);
+      return fn.call(this, app, ...rest);
+    };
   }
   const client = x.client;
   if (typeof client?.call === "function") {
     const call = client.call;
     client.call = async function guardedCall(op, args = {}, ...rest) {
-      if (INPUT_OPS.has(op) && args?.app) await check(args.app);
+      if (INPUT_OPS.has(op) && args?.app) {
+        await check(args.app);
+        if (op === "type" && knownHighRisk(args.app)?.kind === "terminal") assertTerminalTextSafe(args.app, args.text);
+      }
       return call.call(this, op, args, ...rest);
     };
   }

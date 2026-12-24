@@ -13,6 +13,7 @@ import { resolveBundleId } from "./app-id.js";
 import { platform } from "../platform/index.js";
 import { isQuitStep } from "../quit.js";
 import { browserAllowed, browserOf } from "./browsers.js";
+import { terminalAllowed, terminalPlanRefusal } from "./terminals.js";
 
 // [kind, display name, other ids and names (lower case)]. Kinds: browser, password, terminal, sensitive.
 const TABLE = [
@@ -62,11 +63,12 @@ export function knownHighRisk(app) {
   return null;
 }
 
-// The high-risk app `app` names that OpenSkydive may not drive, or null: a browser that is on is null.
+// The high-risk app `app` names that OpenSkydive may not drive, or null: an enabled browser or
+// blacklist-guarded terminal returns null (terminals are checked per-command in terminals.js).
 // resolve maps a name to its bundle id (macOS only by default); allowed decides the browser switch (browsers.js).
-export async function highRiskApp(app, { allowed = browserAllowed, ...opts } = {}) {
+export async function highRiskApp(app, { allowed = browserAllowed, terminalOk = terminalAllowed, ...opts } = {}) {
   const hit = await highRiskIdentity(app, opts);
-  return hit && !allowed(hit) ? hit : null;
+  return hit && !allowed(hit) && !terminalOk(hit) ? hit : null;
 }
 
 // The browser row (browsers.js) when `app` is a browser that is on, else null.
@@ -122,10 +124,14 @@ export async function highRiskRefusal(app, steps = [], x = null) {
   const passes = (s) => s && typeof s === "object" && (isQuitStep(s, x) || Object.keys(s).every((k) => k === "wait" || k === "timeout_ms"));
   const i = steps.findIndex((s) => !passes(s));
   if (i < 0) return null;
-  const known = x?.highRisk ? null : knownHighRisk(app);
-  const hit = x?.highRisk ? await x.highRisk(app) : known && !browserAllowed(known) ? known : null;
-  if (!hit) return null;
-  return { i, error: new HighRiskError(hit).message, highRisk: withBrowser(hit) };
+  const known = knownHighRisk(app);
+  const hit = x?.highRisk ? await x.highRisk(app) : known && !browserAllowed(known) && !terminalAllowed(known) ? known : null;
+  if (hit) return { i, error: new HighRiskError(hit).message, highRisk: withBrowser(hit) };
+  if (known?.kind === "terminal") {
+    const blocked = terminalPlanRefusal(app, steps);
+    if (blocked) return blocked;
+  }
+  return null;
 }
 
 // What the command bar says when a run stops at a high-risk app, in the user's language (Han: Chinese).
