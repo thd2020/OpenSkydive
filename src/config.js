@@ -143,6 +143,11 @@ export function executorConfig(env, fromFile = {}) {
   };
   const nativeApp = env.OPENSKYDIVE_NATIVE_APP || f.nativeApp;
   const socket = env.OPENSKYDIVE_NATIVE_SOCKET || f.socket;
+  const ffEnv = env.OPENSKYDIVE_FOREGROUND_FALLBACK;
+  const foregroundFallback = ffEnv != null && ffEnv !== ""
+    ? !["0", "false", "no", "off"].includes(String(ffEnv).trim().toLowerCase())
+    : f.foregroundFallback !== false;
+  if (!foregroundFallback) cfg.foregroundFallback = false;
   if (nativeApp) cfg.nativeApp = nativeApp;
   if (socket) cfg.socket = socket;
   if (!["chatgpt", "native"].includes(cfg.backend)) {

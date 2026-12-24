@@ -17,6 +17,10 @@ pub fn num_of(req: &Req, k: &str) -> Option<f64> {
     req.get(k).and_then(Value::as_f64)
 }
 
+pub fn bool_of(req: &Req, k: &str) -> Option<bool> {
+    req.get(k).and_then(Value::as_bool)
+}
+
 pub fn point(v: Option<&Value>) -> Option<(f64, f64)> {
     let a = v?.as_array()?;
     (a.len() == 2).then_some(())?;

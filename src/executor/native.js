@@ -13,6 +13,8 @@ import { Quits, notRunning } from "./native/quits.js";
 import { replaceStale } from "./native/fresh.js";
 import { platform } from "../platform/index.js";
 import { actionResult, fromHelperReply } from "../action-result.js";
+import { knownHighRisk } from "./highrisk.js";
+import { terminalAllowed } from "./terminals.js";
 
 const READS = new Set(["ax", "frame", "hash", "window", "element"]);
 const ACTIONS = new Set(["click", "type", "key", "drag", "scroll"]);
@@ -20,9 +22,10 @@ const NO_LAUNCH = new Set(["pid", "reset", "quit"]);
 const PID_TTL_MS = 10000;
 
 export class NativeExecutor {
-  constructor({ socket = DEFAULT_SOCKET, nativeApp, timeoutMs = 30000, launchWaitMs = 15000 } = {}, log = () => {}, deps = {}) {
+  constructor({ socket = DEFAULT_SOCKET, nativeApp, timeoutMs = 30000, launchWaitMs = 15000, foregroundFallback = true } = {}, log = () => {}, deps = {}) {
     this.log = log;
     this.timeoutMs = timeoutMs;
+    this.foregroundFallback = foregroundFallback !== false;
     this.canDraw = deps.draw ?? platform.draw;
     this.pen = deps.pen ?? (platform.name === "win32" ? drawFrontWin : drawFront);
     this.canvasClick = deps.canvasClick !== undefined ? deps.canvasClick : (platform.name === "darwin" ? canvasClick : null); // canvas-click.js
@@ -171,17 +174,24 @@ export class NativeExecutor {
     return ok;
   }
 
+  inputFlags(app) {
+    const out = {};
+    if (!this.foregroundFallback) out.foreground_fallback = false;
+    if (terminalAllowed(knownHighRisk(app))) out.allow_terminal = true;
+    return out;
+  }
+
   async click(app, target, opts = {}) {
     const { button, count, holdMs, modifiers, captureId } = opts;
     if (await this.viaCdp("click", { app, target, button, count, modifiers })) return "ok";
-    const send = async () => { const r = await this.op("click", { app, target, ...(button && { button }), ...(count && { count }), ...(holdMs != null && { hold_ms: holdMs }), ...(modifiers && { modifiers }), ...(opts.option != null && { option: opts.option }), ...(captureId && { capture_id: captureId }), ...this.measured(app, target) }); return clickNote(r, target); };
+    const send = async () => { const r = await this.op("click", { app, target, ...(button && { button }), ...(count && { count }), ...(holdMs != null && { hold_ms: holdMs }), ...(modifiers && { modifiers }), ...(opts.option != null && { option: opts.option }), ...(captureId && { capture_id: captureId }), ...this.measured(app, target), ...this.inputFlags(app) }); return clickNote(r, target); };
     return this.canvasClick ? this.canvasClick(this, app, target, opts, send) : send();
   }
 
-  async type(app, text) { if (await this.viaCdp("type", { app, text })) return "ok"; await this.op("type", { app, text }, Math.max(this.timeoutMs, 50 * text.length)); return "ok"; }
+  async type(app, text) { if (await this.viaCdp("type", { app, text })) return "ok"; await this.op("type", { app, text, ...this.inputFlags(app) }, Math.max(this.timeoutMs, 50 * text.length)); return "ok"; }
   async typeTarget(app) { return this.op("typetarget", { app }, 5000); } // where text would go, read without typing (src/chatguard.js)
-  async key(app, key, repeat) { if (await this.viaCdp("key", { app, key })) return "ok"; const r = await this.op("key", { app, key, ...(repeat > 1 && { repeat }) }); return repeat > 1 ? (r?.pressed ?? 1) : (this.canvasClick && (await keyAfterFrontClick(this, app, key, r))) || "ok"; }
-  async drag(app, from, to, { modifiers } = {}) { if (await this.viaCdp("drag", { app, from, to, modifiers })) return "ok"; await this.op("drag", { app, from, to, ...(modifiers && { modifiers }), ...this.measured(app, from) }); return "ok"; }
+  async key(app, key, repeat) { if (await this.viaCdp("key", { app, key })) return "ok"; const r = await this.op("key", { app, key, ...(repeat > 1 && { repeat }), ...this.inputFlags(app) }); return repeat > 1 ? (r?.pressed ?? 1) : (this.canvasClick && (await keyAfterFrontClick(this, app, key, r))) || "ok"; }
+  async drag(app, from, to, { modifiers } = {}) { if (await this.viaCdp("drag", { app, from, to, modifiers })) return "ok"; await this.op("drag", { app, from, to, ...(modifiers && { modifiers }), ...this.measured(app, from), ...this.inputFlags(app) }); return "ok"; }
 
   // Polylines: each segment is one background drag. Returns the number of segments drawn.
   async strokes(app, lines) {
@@ -190,7 +200,7 @@ export class NativeExecutor {
     return String(n);
   }
 
-  async scroll(app, target, direction = "down", pages = 1, { captureId } = {}) { if (await this.viaCdp("scroll", { app, target, direction, pages })) return "ok"; await this.op("scroll", { app, target, direction, pages, ...(captureId && { capture_id: captureId }), ...this.measured(app, target) }); return "ok"; }
+  async scroll(app, target, direction = "down", pages = 1, { captureId } = {}) { if (await this.viaCdp("scroll", { app, target, direction, pages })) return "ok"; await this.op("scroll", { app, target, direction, pages, ...(captureId && { capture_id: captureId }), ...this.measured(app, target), ...this.inputFlags(app) }); return "ok"; }
 
   // Main window in global screen points, or null (same shape as window.js).
   async windowFrame(app) {
@@ -239,13 +249,13 @@ export class NativeExecutor {
   // clickPoint / dragPoints: global screen points; the window's own point size is the coordinate space.
   async clickPoint(app, point) {
     const w = await this.op("window", { app }, 5000);
-    await this.op("click", { app, target: [point[0] - w.x, point[1] - w.y], window: w.windowId, size: { width: w.width, height: w.height } });
+    await this.op("click", { app, target: [point[0] - w.x, point[1] - w.y], window: w.windowId, size: { width: w.width, height: w.height }, ...this.inputFlags(app) });
     return "ok";
   }
   async dragPoints(app, from, to, { modifiers } = {}) {
     const w = await this.op("window", { app }, 5000);
     const rel = (p) => [p[0] - w.x, p[1] - w.y];
-    await this.op("drag", { app, from: rel(from), to: rel(to), window: w.windowId, size: { width: w.width, height: w.height }, ...(modifiers && { modifiers }) });
+    await this.op("drag", { app, from: rel(from), to: rel(to), window: w.windowId, size: { width: w.width, height: w.height }, ...(modifiers && { modifiers }), ...this.inputFlags(app) });
     return "ok";
   }
 

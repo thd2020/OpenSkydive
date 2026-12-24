@@ -20,21 +20,48 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, ShowWindow, SW_RESTORE,
 };
 
-/// High-risk Windows apps that must never be driven (Internet Explorer, terminals, password managers,
-/// consent/logon UI, remote desktop). Mirrors `HIGH_RISK` in `src/executor/approvals.js`.
-const HIGH_RISK: &[&str] = &[
+/// Always-blocked Windows apps (Internet Explorer, password managers, consent/logon UI,
+/// remote desktop). Never driven even with foreground fallback or terminal allowance.
+const ALWAYS_HIGH_RISK: &[&str] = &[
     "iexplore.exe",
     "1password.exe", "bitwarden.exe", "keepass.exe", "keepassxc.exe", "dashlane.exe",
-    "cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe", "conhost.exe",
-    "openconsole.exe", "mintty.exe", "wsl.exe", "bash.exe", "termius.exe",
     "consent.exe", "logonui.exe", "credentialuibroker.exe", "lockapp.exe",
     "mstsc.exe", "msrdc.exe", "anydesk.exe", "teamviewer.exe",
 ];
 
-pub fn is_high_risk(image: &str) -> bool {
+/// Terminal apps: blocked unless the caller explicitly sets `allow_terminal: true`
+/// after passing the editable command blacklist guard (`src/executor/terminals.js`).
+const TERMINALS: &[&str] = &[
+    "cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe", "conhost.exe",
+    "openconsole.exe", "mintty.exe", "wsl.exe", "bash.exe", "termius.exe",
+];
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BriefOpts {
+    pub allow_terminal: bool,
+    pub fallback: bool,
+}
+
+fn image_name(image: &str) -> String {
     let lower = image.trim().to_ascii_lowercase();
-    let name = lower.rsplit(['\\', '/']).next().unwrap_or(&lower);
-    HIGH_RISK.contains(&name)
+    lower.rsplit(['\\', '/']).next().unwrap_or(&lower).to_string()
+}
+
+pub fn is_always_high_risk(image: &str) -> bool {
+    ALWAYS_HIGH_RISK.contains(&image_name(image).as_str())
+}
+
+pub fn is_terminal(image: &str) -> bool {
+    TERMINALS.contains(&image_name(image).as_str())
+}
+
+#[cfg(test)]
+pub fn is_high_risk(image: &str) -> bool {
+    is_always_high_risk(image) || is_terminal(image)
+}
+
+pub fn is_blocked(image: &str, allow_terminal: bool) -> bool {
+    is_always_high_risk(image) || (!allow_terminal && is_terminal(image))
 }
 
 fn focus_window(target: HWND) -> bool {
@@ -72,8 +99,8 @@ fn focus_window(target: HWND) -> bool {
     }
 }
 
-fn run_brief<F: FnOnce() -> Result<(), String>>(win: &Win, f: F) -> Reply {
-    if is_high_risk(&win.image) {
+fn run_brief<F: FnOnce() -> Result<(), String>>(win: &Win, opts: BriefOpts, f: F) -> Reply {
+    if is_blocked(&win.image, opts.allow_terminal) {
         return Err(format!("needs-focus: {} is high risk (terminal or password manager); refusing to drive it", win.image));
     }
     // Real input in the foreground: no other request's input or focus check may run meanwhile.
@@ -88,14 +115,14 @@ fn run_brief<F: FnOnce() -> Result<(), String>>(win: &Win, f: F) -> Reply {
         if !focus_window(top) {
             let _ = unsafe { SetCursorPos(before.cursor.0, before.cursor.1) };
             let _ = focus::restore(&before);
-            return Err("needs-focus: could not briefly focus Chromium/Electron window".into());
+            return Err("needs-focus: could not briefly focus target window".into());
         }
-        // Let Chromium's renderer process register window activation before input lands.
-        sleep(Duration::from_millis(60));
+        // Chromium renderer needs ~60 ms to register activation; XAML/Win32 fallback settles faster.
+        sleep(Duration::from_millis(if opts.fallback { 30 } else { 60 }));
     }
 
     let op_res = f();
-    sleep(Duration::from_millis(50));
+    sleep(Duration::from_millis(if opts.fallback { 30 } else { 50 }));
 
     let _ = unsafe { SetCursorPos(before.cursor.0, before.cursor.1) };
     let restored = if already_front {
@@ -109,8 +136,10 @@ fn run_brief<F: FnOnce() -> Result<(), String>>(win: &Win, f: F) -> Reply {
     let ms = t0.elapsed().as_millis() as u64;
     op_res?;
 
+    let via = if opts.fallback { "brief-focus-fallback" } else { "brief-focus" };
     let mut out = Map::new();
-    out.insert("via".into(), Value::String("brief-focus".into()));
+    out.insert("via".into(), Value::String(via.into()));
+    out.insert("route".into(), Value::String(via.into()));
     out.insert("focusTaken".into(), Value::Bool(true));
     out.insert("focusMs".into(), Value::Number(ms.into()));
     out.insert("focusRestored".into(), Value::Bool(restored));
@@ -120,24 +149,24 @@ fn run_brief<F: FnOnce() -> Result<(), String>>(win: &Win, f: F) -> Reply {
     Ok(out)
 }
 
-pub fn click(win: &Win, (x, y): (i32, i32), button: &str, count: u32, hold_ms: u32, mods: &[Mod]) -> Reply {
-    run_brief(win, || send::click(x, y, button, count, hold_ms, mods))
+pub fn click(win: &Win, (x, y): (i32, i32), button: &str, count: u32, hold_ms: u32, mods: &[Mod], opts: BriefOpts) -> Reply {
+    run_brief(win, opts, || send::click(x, y, button, count, hold_ms, mods))
 }
 
-pub fn drag(win: &Win, from: (i32, i32), to: (i32, i32), mods: &[Mod]) -> Reply {
-    run_brief(win, || send::drag(from, to, mods))
+pub fn drag(win: &Win, from: (i32, i32), to: (i32, i32), mods: &[Mod], opts: BriefOpts) -> Reply {
+    run_brief(win, opts, || send::drag(from, to, mods))
 }
 
-pub fn scroll(win: &Win, (x, y): (i32, i32), direction: &str, notches: u32) -> Reply {
-    run_brief(win, || send::scroll(x, y, direction, notches))
+pub fn scroll(win: &Win, (x, y): (i32, i32), direction: &str, notches: u32, opts: BriefOpts) -> Reply {
+    run_brief(win, opts, || send::scroll(x, y, direction, notches))
 }
 
-pub fn type_text(win: &Win, text: &str) -> Reply {
-    run_brief(win, || send::text(text))
+pub fn type_text(win: &Win, text: &str, opts: BriefOpts) -> Reply {
+    run_brief(win, opts, || send::text(text))
 }
 
-pub fn key(win: &Win, spec: &Spec) -> Reply {
-    run_brief(win, || send::key(spec))
+pub fn key(win: &Win, spec: &Spec, opts: BriefOpts) -> Reply {
+    run_brief(win, opts, || send::key(spec))
 }
 
 #[cfg(test)]
@@ -148,6 +177,14 @@ mod tests {
     fn high_risk_blocks_terminals_and_password_managers_not_browsers() {
         for blocked in ["iexplore.exe", "windowsterminal.exe", "termius.exe", "1password.exe", "keepassxc.exe"] {
             assert!(is_high_risk(blocked), "{blocked} must be blocked");
+            assert!(is_blocked(blocked, false), "{blocked} must be blocked when allow_terminal=false");
+        }
+        for term in ["cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe"] {
+            assert!(is_terminal(term), "{term} must be classified as terminal");
+            assert!(!is_blocked(term, true), "{term} must be allowed when allow_terminal=true");
+        }
+        for always in ["iexplore.exe", "1password.exe", "keepassxc.exe", "consent.exe", "mstsc.exe"] {
+            assert!(is_blocked(always, true), "{always} must stay blocked even when allow_terminal=true");
         }
         for allowed in ["code.exe", "cursor.exe", "comfyui.exe", "obsidian.exe", "notion.exe", "chrome.exe", "MSEdge.exe", "C:\\Program Files\\Brave\\brave.exe"] {
             assert!(!is_high_risk(allowed), "{allowed} should be allowed");
