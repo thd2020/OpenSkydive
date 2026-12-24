@@ -49,7 +49,7 @@ jobs:
           if git merge --no-edit upstream/main; then
             echo "Clean merge succeeded; verifying core tests..."
             npm ci --ignore-scripts --no-audit --no-fund
-            if node --test test/terminals.test.js test/foreground-fallback.test.js test/highrisk.test.js test/browsers.test.js test/native-backend.test.js test/native-executor.test.js; then
+            if node --test test/terminals.test.js test/app-blacklist.test.js test/foreground-fallback.test.js test/highrisk.test.js test/browsers.test.js test/native-backend.test.js test/native-executor.test.js; then
               if git push origin HEAD:main; then
                 echo "Pushed synced main to origin."
                 exit 0

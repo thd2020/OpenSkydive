@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 // Browser switches (browsers.js) come from this file, never from the user's own config.
 process.env.OPENSKYDIVE_CONFIG = join(mkdtempSync(join(tmpdir(), "osd-hr-")), "config.json");
-writeFileSync(process.env.OPENSKYDIVE_CONFIG, JSON.stringify({ browserControlOff: ["safari", "chrome", "edge", "firefox", "arc", "brave", "opera", "vivaldi", "chromium", "zen"], terminalControl: { mode: "strict" } })); // the high-risk refusals below need every browser off and strict terminal mode
+writeFileSync(process.env.OPENSKYDIVE_CONFIG, JSON.stringify({ browserControlOff: ["safari", "chrome", "edge", "firefox", "arc", "brave", "opera", "vivaldi", "chromium", "zen"], terminalControl: { mode: "strict" }, appControl: { mode: "strict" } })); // the high-risk refusals below need every browser off and strict terminal/app mode
 import assert from "node:assert/strict";
 import { HighRiskError, highRiskApp, highRiskRefusal, highRiskText, knownHighRisk, clearHighRiskCache } from "../src/executor/highrisk.js";
 import { guardInputs } from "../src/executor/guard.js";

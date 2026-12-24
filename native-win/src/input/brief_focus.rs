@@ -20,12 +20,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, ShowWindow, SW_RESTORE,
 };
 
-/// Always-blocked Windows apps (Internet Explorer, password managers, consent/logon UI,
-/// remote desktop). Never driven even with foreground fallback or terminal allowance.
-const ALWAYS_HIGH_RISK: &[&str] = &[
+/// OS elevation, logon, credential, and lock-screen prompts: always blocked at the helper level
+/// (Windows Secure Desktop / UIPI and OS access-control boundary).
+const OS_AUTH_PROMPTS: &[&str] = &[
+    "consent.exe", "logonui.exe", "credentialuibroker.exe", "lockapp.exe",
+];
+
+/// Desktop apps historically blocked upstream: blocked for direct unguarded helper calls,
+/// allowed when the JS app-blacklist layer (`src/executor/app-blacklist.js`) explicitly passes
+/// `allow_app: true`.
+const DESKTOP_HIGH_RISK: &[&str] = &[
     "iexplore.exe",
     "1password.exe", "bitwarden.exe", "keepass.exe", "keepassxc.exe", "dashlane.exe",
-    "consent.exe", "logonui.exe", "credentialuibroker.exe", "lockapp.exe",
     "mstsc.exe", "msrdc.exe", "anydesk.exe", "teamviewer.exe",
 ];
 
@@ -39,6 +45,7 @@ const TERMINALS: &[&str] = &[
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BriefOpts {
     pub allow_terminal: bool,
+    pub allow_app: bool,
     pub fallback: bool,
 }
 
@@ -47,8 +54,12 @@ fn image_name(image: &str) -> String {
     lower.rsplit(['\\', '/']).next().unwrap_or(&lower).to_string()
 }
 
-pub fn is_always_high_risk(image: &str) -> bool {
-    ALWAYS_HIGH_RISK.contains(&image_name(image).as_str())
+pub fn is_os_auth_prompt(image: &str) -> bool {
+    OS_AUTH_PROMPTS.contains(&image_name(image).as_str())
+}
+
+pub fn is_desktop_high_risk(image: &str) -> bool {
+    DESKTOP_HIGH_RISK.contains(&image_name(image).as_str())
 }
 
 pub fn is_terminal(image: &str) -> bool {
@@ -57,11 +68,13 @@ pub fn is_terminal(image: &str) -> bool {
 
 #[cfg(test)]
 pub fn is_high_risk(image: &str) -> bool {
-    is_always_high_risk(image) || is_terminal(image)
+    is_os_auth_prompt(image) || is_desktop_high_risk(image) || is_terminal(image)
 }
 
-pub fn is_blocked(image: &str, allow_terminal: bool) -> bool {
-    is_always_high_risk(image) || (!allow_terminal && is_terminal(image))
+pub fn is_blocked(image: &str, allow_terminal: bool, allow_app: bool) -> bool {
+    is_os_auth_prompt(image)
+        || (!allow_terminal && is_terminal(image))
+        || (!allow_app && is_desktop_high_risk(image))
 }
 
 fn focus_window(target: HWND) -> bool {
@@ -100,8 +113,8 @@ fn focus_window(target: HWND) -> bool {
 }
 
 fn run_brief<F: FnOnce() -> Result<(), String>>(win: &Win, opts: BriefOpts, f: F) -> Reply {
-    if is_blocked(&win.image, opts.allow_terminal) {
-        return Err(format!("needs-focus: {} is high risk (terminal or password manager); refusing to drive it", win.image));
+    if is_blocked(&win.image, opts.allow_terminal, opts.allow_app) {
+        return Err(format!("needs-focus: {} is high risk (OS auth prompt, terminal, or restrained app); refusing to drive it", win.image));
     }
     // Real input in the foreground: no other request's input or focus check may run meanwhile.
     // The caller holds the gate shared (router_input.rs); this takes it alone, then shares again.
@@ -175,16 +188,20 @@ mod tests {
 
     #[test]
     fn high_risk_blocks_terminals_and_password_managers_not_browsers() {
-        for blocked in ["iexplore.exe", "windowsterminal.exe", "termius.exe", "1password.exe", "keepassxc.exe"] {
-            assert!(is_high_risk(blocked), "{blocked} must be blocked");
-            assert!(is_blocked(blocked, false), "{blocked} must be blocked when allow_terminal=false");
+        for blocked in ["iexplore.exe", "windowsterminal.exe", "termius.exe", "1password.exe", "keepassxc.exe", "mstsc.exe", "consent.exe"] {
+            assert!(is_high_risk(blocked), "{blocked} must be high risk by default");
+            assert!(is_blocked(blocked, false, false), "{blocked} must be blocked when unflagged");
         }
         for term in ["cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe", "wt.exe"] {
             assert!(is_terminal(term), "{term} must be classified as terminal");
-            assert!(!is_blocked(term, true), "{term} must be allowed when allow_terminal=true");
+            assert!(!is_blocked(term, true, false), "{term} must be allowed when allow_terminal=true");
         }
-        for always in ["iexplore.exe", "1password.exe", "keepassxc.exe", "consent.exe", "mstsc.exe"] {
-            assert!(is_blocked(always, true), "{always} must stay blocked even when allow_terminal=true");
+        for desktop in ["iexplore.exe", "1password.exe", "keepassxc.exe", "mstsc.exe", "anydesk.exe", "teamviewer.exe"] {
+            assert!(is_blocked(desktop, true, false), "{desktop} stays blocked without allow_app");
+            assert!(!is_blocked(desktop, false, true), "{desktop} is allowed when JS app-blacklist grants allow_app");
+        }
+        for os_auth in ["consent.exe", "logonui.exe", "credentialuibroker.exe", "lockapp.exe"] {
+            assert!(is_blocked(os_auth, true, true), "{os_auth} must NEVER be unblocked even with flags");
         }
         for allowed in ["code.exe", "cursor.exe", "comfyui.exe", "obsidian.exe", "notion.exe", "chrome.exe", "MSEdge.exe", "C:\\Program Files\\Brave\\brave.exe"] {
             assert!(!is_high_risk(allowed), "{allowed} should be allowed");

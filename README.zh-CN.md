@@ -14,7 +14,7 @@
 
 <p align="center"><b>macOS</b>（已发布）· <b>Windows 11</b>（预览版）· 面向任何 AI agent 的 MCP 电脑操作</p>
 
-> **Fork 增强说明（`2026-12-24`）：** 终端应用改用可编辑的危险命令黑名单（`config.json` 同级目录的 `terminal-blacklist.json`）替代一刀切拦截；Windows 后台输入遇到 `needs-focus` 时自动回退到短暂前台聚焦；GitHub Actions 每 3 天自动同步上游提交。详见 [docs/fork-enhancements.md](docs/fork-enhancements.md)。
+> **Fork 增强说明（`2026-12-24`）：** 桌面应用与终端改用可编辑黑名单（`config.json` 同级目录的 `app-blacklist.json` 与 `terminal-blacklist.json`）；Windows 后台输入遇到 `needs-focus` 时自动回退到短暂前台聚焦；GitHub Actions 每 3 天自动同步上游提交。详见 [docs/fork-enhancements.md](docs/fork-enhancements.md)。
 
 <p align="center"><img src="docs/images/demo-jianying-five-cursors.gif" width="720" alt="五个带名字的指针把素材放上剪映时间线，特写里五个指针同时拖动片段"><br><sub>对命令栏说：“请你用五个鼠标，帮我把昨天的视频在剪映里重新剪辑一次”。五个指针同时处理一条时间线，特写为原速。真实录屏，取自两次运行，前半段已加速。</sub></p>
 

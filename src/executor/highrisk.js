@@ -14,6 +14,7 @@ import { platform } from "../platform/index.js";
 import { isQuitStep } from "../quit.js";
 import { browserAllowed, browserOf } from "./browsers.js";
 import { terminalAllowed, terminalPlanRefusal } from "./terminals.js";
+import { appAllowed, appBlacklistHit, isOsAuthPrompt } from "./app-blacklist.js";
 
 // [kind, display name, other ids and names (lower case)]. Kinds: browser, password, terminal, sensitive.
 const TABLE = [
@@ -63,12 +64,22 @@ export function knownHighRisk(app) {
   return null;
 }
 
-// The high-risk app `app` names that OpenSkydive may not drive, or null: an enabled browser or
-// blacklist-guarded terminal returns null (terminals are checked per-command in terminals.js).
+// The high-risk app `app` names that OpenSkydive may not drive, or null: enabled browsers,
+// blacklist-guarded terminals, and non-blacklisted desktop apps return null; OS auth prompts stay
+// permanently blocked. Custom entries in app-blacklist.json are also checked here.
 // resolve maps a name to its bundle id (macOS only by default); allowed decides the browser switch (browsers.js).
-export async function highRiskApp(app, { allowed = browserAllowed, terminalOk = terminalAllowed, ...opts } = {}) {
+export async function highRiskApp(app, { allowed = browserAllowed, terminalOk = terminalAllowed, appOk = appAllowed, ...opts } = {}) {
   const hit = await highRiskIdentity(app, opts);
-  return hit && !allowed(hit) && !terminalOk(hit) ? hit : null;
+  if (hit) {
+    if (allowed(hit) || terminalOk(hit)) return null;
+    if ((hit.kind !== "browser" || !browserOf(hit)) && appOk(hit)) return null;
+    if (!isOsAuthPrompt(hit) && hit.kind !== "terminal" && !browserOf(hit)) {
+      const bl = appBlacklistHit(hit.id) ?? appBlacklistHit(hit.name) ?? appBlacklistHit(app);
+      if (bl) return { ...hit, blacklistRule: bl.blacklistRule, reason: bl.reason, blacklistFile: bl.blacklistFile };
+    }
+    return hit;
+  }
+  return appBlacklistHit(app);
 }
 
 // The browser row (browsers.js) when `app` is a browser that is on, else null.
@@ -103,9 +114,13 @@ const withBrowser = (hit) => { const b = browserOf(hit); return b ? { ...hit, br
 // The error every refused input carries. Its message starts with "high-risk" (action-result.js files it as refused).
 export class HighRiskError extends Error {
   constructor(hit) {
-    super(hit.kind === "browser"
+    super(hit.kind === "browser" && browserOf(hit)
       ? `high-risk: ${hit.name} is a browser the user turned off in Settings › Browsers, so nothing was sent to it. To search the web or open a site, call open_app with search or url (it needs no input); otherwise tell the user they can turn ${hit.name} back on in Settings › Browsers. Never turn it on yourself or try another way. To read it, use observe.`
-      : `high-risk: ${hit.name} is ${KIND_EN[hit.kind]}, a high-risk app. OpenSkydive never controls password managers, terminals or other high-risk apps, so nothing was sent to ${hit.name}. Tell the user why and do not try another way. To read it, use observe.`);
+      : hit.blacklistRule
+        ? `high-risk: ${hit.name} is restrained by app blacklist rule "${hit.blacklistRule}" (${hit.reason}). Edit ${hit.blacklistFile} to customize restrained apps.`
+        : isOsAuthPrompt(hit)
+          ? `high-risk: ${hit.name} is an OS authentication or UAC consent prompt; OpenSkydive never drives elevation, logon, or lock-screen prompts. Handle it directly.`
+          : `high-risk: ${hit.name} is ${KIND_EN[hit.kind]}, a high-risk app. OpenSkydive never controls password managers, terminals or other high-risk apps, so nothing was sent to ${hit.name}. Tell the user why and do not try another way. To read it, use observe.`);
     this.code = "high_risk";
     this.highRisk = withBrowser(hit);
   }
@@ -125,7 +140,15 @@ export async function highRiskRefusal(app, steps = [], x = null) {
   const i = steps.findIndex((s) => !passes(s));
   if (i < 0) return null;
   const known = knownHighRisk(app);
-  const hit = x?.highRisk ? await x.highRisk(app) : known && !browserAllowed(known) && !terminalAllowed(known) ? known : null;
+  let hit = x?.highRisk
+    ? await x.highRisk(app)
+    : known
+      ? (!browserAllowed(known) && !terminalAllowed(known) && !((known.kind !== "browser" || !browserOf(known)) && appAllowed(known)) ? known : null)
+      : appBlacklistHit(app);
+  if (hit && !hit.blacklistRule && !isOsAuthPrompt(hit) && hit.kind !== "terminal" && !browserOf(hit)) {
+    const bl = appBlacklistHit(hit.id) ?? appBlacklistHit(hit.name) ?? appBlacklistHit(app);
+    if (bl) hit = { ...hit, blacklistRule: bl.blacklistRule, reason: bl.reason, blacklistFile: bl.blacklistFile };
+  }
   if (hit) return { i, error: new HighRiskError(hit).message, highRisk: withBrowser(hit) };
   if (known?.kind === "terminal") {
     const blocked = terminalPlanRefusal(app, steps);

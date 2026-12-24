@@ -25,6 +25,13 @@ use windows::Win32::UI::Accessibility::IUIAutomationElement;
 pub struct Opts {
     pub foreground_fallback: bool,
     pub allow_terminal: bool,
+    pub allow_app: bool,
+}
+
+impl Opts {
+    fn brief(self, fallback: bool) -> BriefOpts {
+        BriefOpts { allow_terminal: self.allow_terminal, allow_app: self.allow_app, fallback }
+    }
 }
 
 fn should_fallback(opts: Opts, r: &Reply) -> bool {
@@ -99,7 +106,7 @@ fn click_screen(win: &Win, (x, y): (i32, i32), button: &str, count: u32, hold: u
     let covered = cover_of(win, kind(target), (x, y))?;
     let r = click_at(win, target, (x, y), button, count, hold, mods, opts);
     if should_fallback(opts, &r) {
-        return brief_focus::click(win, (x, y), button, count, hold, mods, BriefOpts { allow_terminal: opts.allow_terminal, fallback: true });
+        return brief_focus::click(win, (x, y), button, count, hold, mods, opts.brief(true));
     }
     noted(r, covered)
 }
@@ -121,7 +128,7 @@ fn click_at(win: &Win, target: HWND, (x, y): (i32, i32), button: &str, count: u3
                 Err(e) => Err(format!("needs-focus: XAML ignores background mouse messages and MSAA found no action ({e})")),
             }
         }
-        Kind::Chromium => brief_focus::click(win, (x, y), button, count, hold, mods, BriefOpts { allow_terminal: opts.allow_terminal, fallback: false }),
+        Kind::Chromium => brief_focus::click(win, (x, y), button, count, hold, mods, opts.brief(false)),
     }
 }
 
@@ -134,10 +141,10 @@ pub fn drag(win: &Win, size: Option<(f64, f64)>, from: (f64, f64), to: (f64, f64
     let r = match kind(target) {
         Kind::Message => post::drag(target, a, b, &parsed_mods).and_then(|_| done("message", surface::class(target))),
         Kind::Xaml => Err("needs-focus: XAML windows ignore background drags".into()),
-        Kind::Chromium => brief_focus::drag(win, a, b, &parsed_mods, BriefOpts { allow_terminal: opts.allow_terminal, fallback: false }),
+        Kind::Chromium => brief_focus::drag(win, a, b, &parsed_mods, opts.brief(false)),
     };
     if should_fallback(opts, &r) {
-        return brief_focus::drag(win, a, b, &parsed_mods, BriefOpts { allow_terminal: opts.allow_terminal, fallback: true });
+        return brief_focus::drag(win, a, b, &parsed_mods, opts.brief(true));
     }
     noted(r, covered)
 }
@@ -160,10 +167,10 @@ fn scroll_screen(win: &Win, (x, y): (i32, i32), direction: &str, pages: f64, opt
         Kind::Message => post::wheel(target, x, y, direction, notches)
             .and_then(|_| done("message", format!("{notches} wheel notches to {}", surface::class(target)))),
         Kind::Xaml => Err("needs-focus: XAML windows ignore background wheel messages".into()),
-        Kind::Chromium => brief_focus::scroll(win, (x, y), direction, notches, BriefOpts { allow_terminal: opts.allow_terminal, fallback: false }),
+        Kind::Chromium => brief_focus::scroll(win, (x, y), direction, notches, opts.brief(false)),
     };
     if should_fallback(opts, &r) {
-        return brief_focus::scroll(win, (x, y), direction, notches, BriefOpts { allow_terminal: opts.allow_terminal, fallback: true });
+        return brief_focus::scroll(win, (x, y), direction, notches, opts.brief(true));
     }
     noted(r, covered)
 }
@@ -171,7 +178,7 @@ fn scroll_screen(win: &Win, (x, y): (i32, i32), direction: &str, pages: f64, opt
 pub fn type_text(win: &Win, text: &str, opts: Opts) -> Reply {
     let f = focus_of(hwnd(win.hwnd));
     let r = match kind(f) {
-        Kind::Chromium => brief_focus::type_text(win, text, BriefOpts { allow_terminal: opts.allow_terminal, fallback: false }),
+        Kind::Chromium => brief_focus::type_text(win, text, opts.brief(false)),
         k => {
             if k == Kind::Xaml && text.contains(['\n', '\t']) {
                 Err("needs-focus: XAML windows ignore background Return and Tab keys".into())
@@ -181,7 +188,7 @@ pub fn type_text(win: &Win, text: &str, opts: Opts) -> Reply {
         }
     };
     if should_fallback(opts, &r) {
-        return brief_focus::type_text(win, text, BriefOpts { allow_terminal: opts.allow_terminal, fallback: true });
+        return brief_focus::type_text(win, text, opts.brief(true));
     }
     r
 }
@@ -191,13 +198,13 @@ pub fn key(win: &Win, spec: &str, opts: Opts) -> Reply {
     if s.mods.contains(&Mod::Win) || s.key == Key::Vk(0x5B, true) {
         let err: Reply = Err("needs-focus: the Windows key acts only through real input".into());
         if should_fallback(opts, &err) {
-            return brief_focus::key(win, &s, BriefOpts { allow_terminal: opts.allow_terminal, fallback: true });
+            return brief_focus::key(win, &s, opts.brief(true));
         }
         return err;
     }
     let f = focus_of(hwnd(win.hwnd));
     let r = match kind(f) {
-        Kind::Chromium => brief_focus::key(win, &s, BriefOpts { allow_terminal: opts.allow_terminal, fallback: false }),
+        Kind::Chromium => brief_focus::key(win, &s, opts.brief(false)),
         Kind::Xaml => {
             // XAML reads characters from WM_CHAR but ignores posted key-down messages
             let c = match (s.mods.is_empty(), s.key) {
@@ -215,7 +222,7 @@ pub fn key(win: &Win, spec: &str, opts: Opts) -> Reply {
         Kind::Message => post::key(f, &s).and_then(|_| done("message", surface::class(f))),
     };
     if should_fallback(opts, &r) {
-        return brief_focus::key(win, &s, BriefOpts { allow_terminal: opts.allow_terminal, fallback: true });
+        return brief_focus::key(win, &s, opts.brief(true));
     }
     r
 }

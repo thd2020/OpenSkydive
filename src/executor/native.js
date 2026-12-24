@@ -14,7 +14,9 @@ import { replaceStale } from "./native/fresh.js";
 import { platform } from "../platform/index.js";
 import { actionResult, fromHelperReply } from "../action-result.js";
 import { knownHighRisk } from "./highrisk.js";
+import { browserOf } from "./browsers.js";
 import { terminalAllowed } from "./terminals.js";
+import { appAllowed } from "./app-blacklist.js";
 
 const READS = new Set(["ax", "frame", "hash", "window", "element"]);
 const ACTIONS = new Set(["click", "type", "key", "drag", "scroll"]);
@@ -177,7 +179,11 @@ export class NativeExecutor {
   inputFlags(app) {
     const out = {};
     if (!this.foregroundFallback) out.foreground_fallback = false;
-    if (terminalAllowed(knownHighRisk(app))) out.allow_terminal = true;
+    const hit = knownHighRisk(app);
+    if (hit) {
+      if (terminalAllowed(hit)) out.allow_terminal = true;
+      else if ((hit.kind !== "browser" || !browserOf(hit)) && appAllowed(hit)) out.allow_app = true;
+    }
     return out;
   }
 

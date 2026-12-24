@@ -62,6 +62,7 @@ impl Router {
         let opts = input::Opts {
             foreground_fallback: bool_of(req, "foreground_fallback").unwrap_or(true),
             allow_terminal: bool_of(req, "allow_terminal").unwrap_or(false),
+            allow_app: bool_of(req, "allow_app").unwrap_or(false),
         };
         match op {
             "click" => {
