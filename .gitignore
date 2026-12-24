@@ -1,3 +1,10 @@
 node_modules/
 *.log
 .DS_Store
+WORKLOG.md
+.cursor/rules/
+.worklog-push/
+*.pfx
+.env
+.env.*
+.*-seed-imported

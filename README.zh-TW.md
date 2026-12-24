@@ -14,6 +14,8 @@
 
 <p align="center"><b>macOS</b>（已推出）· <b>Windows 11</b>（預覽版）· 適用任何 AI agent 的 MCP 電腦操作</p>
 
+> **Fork 增強說明（`2026-12-24`）：** 終端機改用可編輯的危險指令黑名單（`config.json` 同層目錄的 `terminal-blacklist.json`）替代全面封鎖；Windows 背景輸入遇到 `needs-focus` 時自動回退到短暫前景聚焦；GitHub Actions 每 3 天自動同步上游提交。詳見 [docs/fork-enhancements.md](docs/fork-enhancements.md)。
+
 <p align="center"><img src="docs/images/demo-jianying-five-cursors-zh-tw.gif" width="720" alt="五個帶名字的指標把素材放上剪映時間軸，鏡頭拉近到五個指標同時拖動片段，再拉回全景"><br><sub>在指令列輸入：「請用五個滑鼠，幫我把昨天剪的片子在剪映裡重新剪一遍」。五個指標（人聲、音樂、音效、轉場音、點綴音）把素材放上同一條時間軸；拉近的特寫是五個指標同時拖動片段，原速播放。真實 Retina 2× 錄影，前半段已加速。</sub></p>
 
 <p align="center"><img src="docs/images/demo-excel-five-cursors-zh-tw.gif" width="720" alt="五個指標同時在一張 Excel 表裡填入產品、數據、亮點和圖示，最後出現圖表"><br><sub>五個指標同時填一張 Excel 表：產品、數據、亮點、圖示和彙總，最後產生圖表。五個 MCP 用戶端，各管一個指標。真實 Retina 2× 錄影，已加速。</sub></p>

@@ -1,0 +1,88 @@
+name: Sync Upstream Commits
+
+on:
+  schedule:
+    # Run every 3 days at 04:00 UTC (12:00 Asia/Shanghai)
+    - cron: '0 4 */3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Fetch upstream and check delta
+        id: check
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/Mars-CRM-Agent/OpenSkydive.git
+          git fetch upstream main
+          BEHIND=$(git rev-list --count HEAD..upstream/main)
+          echo "behind=$BEHIND" >> "$GITHUB_OUTPUT"
+          echo "Commits behind upstream/main: $BEHIND"
+
+      - name: Merge upstream or open conflict PR
+        if: steps.check.outputs.behind != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          BRANCH="sync/upstream-$(date -u +%Y%m%d)"
+          if git merge --no-edit upstream/main; then
+            echo "Clean merge succeeded; verifying core tests..."
+            npm ci --ignore-scripts --no-audit --no-fund
+            if node --test test/terminals.test.js test/foreground-fallback.test.js test/highrisk.test.js test/browsers.test.js test/native-backend.test.js test/native-executor.test.js; then
+              if git push origin HEAD:main; then
+                echo "Pushed synced main to origin."
+                exit 0
+              fi
+              echo "Direct push to main rejected (e.g. upstream workflow change); opening PR..."
+              git push -f origin "HEAD:refs/heads/$BRANCH"
+              gh pr create \
+                --base main \
+                --head "$BRANCH" \
+                --title "Upstream sync ($(date -u +%Y-%m-%d)) — manual merge required" \
+                --body "Merged ${{ steps.check.outputs.behind }} commit(s) from \`Mars-CRM-Agent/OpenSkydive@main\` and tests passed, but direct push to \`main\` was rejected (likely upstream workflow changes)." \
+                || true
+              exit 0
+            else
+              echo "Tests failed after merge; opening review PR instead of pushing to main."
+              git push -f origin "HEAD:refs/heads/$BRANCH"
+              gh pr create \
+                --base main \
+                --head "$BRANCH" \
+                --title "Upstream sync ($(date -u +%Y-%m-%d)) — tests need review" \
+                --body "Merged ${{ steps.check.outputs.behind }} commit(s) from \`Mars-CRM-Agent/OpenSkydive@main\`, but fork tests failed. Review and fix before merging." \
+                || true
+              exit 0
+            fi
+          else
+            echo "Merge conflict detected; aborting merge and creating PR branch from upstream/main..."
+            git merge --abort || true
+            git checkout -B "$BRANCH" upstream/main
+            git push -f origin "HEAD:refs/heads/$BRANCH"
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "Upstream sync ($(date -u +%Y-%m-%d)) — merge conflicts" \
+              --body "Found ${{ steps.check.outputs.behind }} new commit(s) in \`Mars-CRM-Agent/OpenSkydive@main\` that conflict with fork modifications. Resolve conflicts manually." \
+              || true
+          fi
